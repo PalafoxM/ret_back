@@ -28,12 +28,18 @@ const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, (character) => (
   "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;",
 })[character]);
 
+const sendRetMail = (message) => {
+  const from = process.env.MAIL_FROM || process.env.MAIL_USER || "";
+  const sender = (from.match(/<([^<>]+)>\s*$/)?.[1] || from).trim().toLowerCase();
+  const bcc = sender === "ret@guanajuato.gob.mx" ? "a.palafoxm@guanajuato.gob.mx" : undefined;
+  return getTransporter().sendMail({ ...message, from, bcc });
+};
+
 const sendRegistrationCredentials = async ({ to, clave, temporaryPassword, nombreComercial }) => {
   const safeName = escapeHtml(nombreComercial);
   const safeClave = escapeHtml(clave);
   const safePassword = escapeHtml(temporaryPassword);
-  return getTransporter().sendMail({
-    from: process.env.MAIL_FROM || process.env.MAIL_USER,
+  return sendRetMail({
     to,
     subject: "Credenciales de acceso al Registro Estatal de Turismo",
     text: `Hola ${nombreComercial},\n\nTu registro fue creado correctamente.\n\nClave RET: ${clave}\nContraseña temporal: ${temporaryPassword}\n\nPor seguridad, inicia sesión y resguarda tus credenciales.`,
@@ -64,8 +70,7 @@ const sendPasswordRecovery = async ({ to, clave, temporaryPassword, nombreComerc
   const safeName = escapeHtml(nombreComercial || "usuario RET");
   const safeClave = escapeHtml(clave);
   const safePassword = escapeHtml(temporaryPassword);
-  return getTransporter().sendMail({
-    from: process.env.MAIL_FROM || process.env.MAIL_USER,
+  return sendRetMail({
     to,
     subject: "Recuperación de acceso al Registro Estatal de Turismo",
     text: `Hola ${nombreComercial || "usuario RET"},\n\nRecibimos una solicitud para recuperar tu acceso.\n\nClave RET: ${clave}\nNueva contraseña: ${temporaryPassword}\n\nSi no realizaste esta solicitud, contacta al soporte del RET.`,
@@ -96,8 +101,7 @@ const sendApprovalCertificate = async ({ to, clave, nombreComercial, pdf }) => {
   const surveyUrl = "https://encuestas.sh.guanajuato.gob.mx/#/enc/14b4846a-9e9c-5b8c-a2b3-76e9e6f74901/3110a7da-34d6-db18-fd9f-f001d5183309";
   const safeName = escapeHtml(nombreComercial || "establecimiento");
   const safeClave = escapeHtml(clave);
-  return getTransporter().sendMail({
-    from: process.env.MAIL_FROM || process.env.MAIL_USER,
+  return sendRetMail({
     to,
     subject: "Trámite RET / APROBADO",
     text: `Hola ${nombreComercial || "establecimiento"},\n\nTu trámite ${clave} fue aprobado. Adjuntamos tu Cédula RET en formato PDF.\n\nConserva este documento para futuras consultas.\n\nAyúdanos a mejorar nuestro servicio contestando esta breve encuesta:\n${surveyUrl}`,
@@ -128,8 +132,7 @@ const sendReviewObservations = async ({ to, clave, nombreComercial, observations
   const safeName = escapeHtml(nombreComercial || "establecimiento");
   const safeClave = escapeHtml(clave);
   const safeObservations = escapeHtml(observations).replace(/\n/g, "<br>");
-  return getTransporter().sendMail({
-    from: process.env.MAIL_FROM || process.env.MAIL_USER,
+  return sendRetMail({
     to,
     subject: "Trámite RET / OBSERVACIONES",
     text: `Hola ${nombreComercial || "establecimiento"},\n\nEl trámite ${clave} requiere correcciones:\n\n${observations}\n\nIngresa al sistema RET para actualizar la información o documentación indicada.`,
@@ -154,8 +157,7 @@ const sendRenewalActivation = async ({ to, clave, nombreComercial }) => {
   const loginButton = loginUrl
     ? `<p style="margin:26px 0"><a href="${escapeHtml(loginUrl)}" style="display:inline-block;padding:13px 22px;border-radius:9px;background:#0878b9;color:#fff;text-decoration:none;font-weight:bold">Ingresar al sistema RET</a></p>`
     : "";
-  return getTransporter().sendMail({
-    from: process.env.MAIL_FROM || process.env.MAIL_USER,
+  return sendRetMail({
     to,
     subject: "Trámite RET / RENOVACIÓN ACTIVADA",
     text: `Hola ${nombreComercial || "establecimiento"},\n\nLa renovación del registro ${clave} fue activada. Ya puedes ingresar al sistema RET con tus credenciales habituales para actualizar los Datos Generales de tu establecimiento.${loginText}\n\nCuando termines, guarda la información para continuar con el trámite de renovación.`,
@@ -183,8 +185,7 @@ const sendExpirationReminder = async ({ to, clave, nombreComercial, expirationDa
     : "https://registroestataldeturismo.guanajuato.gob.mx/";
   const loginText = `\n\nIngresa en: ${loginUrl}`;
   const loginButton = `<p style="margin:26px 0"><a href="${escapeHtml(loginUrl)}" style="display:inline-block;padding:13px 22px;border-radius:9px;background:#0878b9;color:#fff;text-decoration:none;font-weight:bold">Ingresar al sistema RET</a></p>`;
-  return getTransporter().sendMail({
-    from: process.env.MAIL_FROM || process.env.MAIL_USER,
+  return sendRetMail({
     to,
     subject: "Cédula RET próxima a vencer",
     text: `Hola ${nombreComercial || "establecimiento"},\n\nLa vigencia de la Cédula RET ${clave} concluye el ${expirationDate}. Faltan ${daysRemaining} días para su vencimiento.\n\nYa puedes ingresar al sistema para actualizar tus datos generales, documentos y demás secciones de tu registro.${loginText}`,
