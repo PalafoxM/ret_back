@@ -340,7 +340,7 @@ app.post("/api/auth/login", loginLimiter, async (req, res, next) => {
     }
     const [[user]] = await pool.execute(
       `SELECT u.id_usr, u.id, u.pass, u.email, u.id_perfil, u.activo, COALESCE(u.edicion, 0) AS edicion,
-              d.nombre_comercial, d.giro, d.porcentaje_registro, COALESCE(d.aprobado, 0) AS aprobado
+              d.nombre_comercial, d.giro, d.porcentaje_registro, COALESCE(d.visible, 0) AS visible, ${renewalCondition("d")} AS en_renovacion, COALESCE(d.aprobado, 0) AS aprobado
        FROM ret_usr u
        LEFT JOIN ret_datos_generales d ON d.clave = u.id
        WHERE u.id = ? LIMIT 1`,
@@ -382,7 +382,7 @@ app.post("/api/auth/login", loginLimiter, async (req, res, next) => {
     res.status(200).json({ success: true, data: {
       clave: user.id, email: user.email, nombre_comercial: user.nombre_comercial,
       giro: user.giro, porcentaje_registro: user.porcentaje_registro,
-      edicion: Number(user.edicion), aprobado: Number(user.aprobado),
+      edicion: Number(user.edicion), aprobado: Number(user.aprobado), visible: Number(user.visible), en_renovacion: Number(user.en_renovacion),
       puede_editar: Number(user.aprobado) !== 1 || Number(user.edicion) === 1,
       session_expires_at: Date.now() + maxAge,
     } });
@@ -448,7 +448,7 @@ const getCedulaRecord = async (executor, clave, lock = false) => {
   const [rows] = await executor.execute(
     `SELECT d.clave, d.nombre_comercial, d.info_rfc, d.rfc_empresa, d.correo,
       d.calle, d.numero, d.interior, d.colonia, d.cp, d.fecha_registro,
-      d.visible, d.concluido, d.aprobado, d.renovar, d.cadena_aprobacion, a.cedula_ret,
+      d.visible, ${renewalCondition("d")} AS en_renovacion, d.concluido, d.aprobado, d.renovar, d.cadena_aprobacion, a.cedula_ret,
       (COALESCE(u.fecha_renovacion, d.fecha_registro) IS NOT NULL
        AND DATEDIFF(CURRENT_DATE(), DATE(COALESCE(u.fecha_renovacion, d.fecha_registro))) > 1095
        AND COALESCE(d.renovar, 0) = 0) AS es_vencido,
@@ -559,11 +559,20 @@ app.post("/api/admin/tramites/:clave/aprobar", requireAdmin, async (req, res, ne
   }
 });
 
-app.get("/api/admin/tramites/:clave/cedula", requireAdmin, async (req, res, next) => {
+const serveCedula = (userAccess) => async (req, res, next) => {
   try {
-    const clave = String(req.params.clave || "").trim().toUpperCase();
+    const clave = userAccess ? req.auth.clave : String(req.params.clave || "").trim().toUpperCase();
+    if (userAccess) {
+      const [[account]] = await pool.execute(
+        "SELECT id_usr FROM ret_usr WHERE id_usr = ? AND id = ? AND activo = 1 LIMIT 1",
+        [req.auth.sub, clave],
+      );
+      if (!account) return res.status(401).json({ success: false, message: "Sesión no válida" });
+    }
     const record = await getCedulaRecord(pool, clave);
-    if (!record || Number(record.aprobado) !== 1 || !record.cadena_aprobacion) return res.status(404).json({ success: false, message: "La Cédula RET no está disponible" });
+    if (!record || Number(record.aprobado) !== 1 || !record.cadena_aprobacion || (userAccess && (Number(record.visible) !== 1 || Number(record.en_renovacion) === 1))) {
+      return res.status(404).json({ success: false, message: "La Cédula RET no está disponible" });
+    }
     const approvedAt = new Date(Number(String(record.cadena_aprobacion).split(".")[0]));
     const pdf = await generateCedulaRet({
       ...record,
@@ -572,9 +581,13 @@ app.get("/api/admin/tramites/:clave/cedula", requireAdmin, async (req, res, next
     });
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `inline; filename="Cedula-RET-${clave}.pdf"`);
+    res.setHeader("Cache-Control", "private, no-store");
     res.send(pdf);
   } catch (error) { next(error); }
-});
+};
+
+app.get("/api/admin/tramites/:clave/cedula", requireAdmin, serveCedula(false));
+app.get("/api/registro/cedula", requireAuth, serveCedula(true));
 
 const ADMIN_DOCUMENT_FIELDS = Object.freeze({
   rfc: "Constancia de Situación Fiscal / RFC",
@@ -1067,7 +1080,7 @@ app.get("/api/auth/me", requireAuth, async (req, res, next) => {
   try {
     const [[user]] = await pool.execute(
       `SELECT u.id AS clave, u.email, u.id_perfil, u.activo, COALESCE(u.edicion, 0) AS edicion,
-              d.nombre_comercial, d.giro, d.municipio, d.porcentaje_registro, COALESCE(d.aprobado, 0) AS aprobado
+              d.nombre_comercial, d.giro, d.municipio, d.porcentaje_registro, COALESCE(d.visible, 0) AS visible, ${renewalCondition("d")} AS en_renovacion, COALESCE(d.aprobado, 0) AS aprobado
        FROM ret_usr u LEFT JOIN ret_datos_generales d ON d.clave = u.id
        WHERE u.id_usr = ? AND u.id = ? LIMIT 1`,
       [req.auth.sub, req.auth.clave],
@@ -1075,7 +1088,7 @@ app.get("/api/auth/me", requireAuth, async (req, res, next) => {
     if (!user || Number(user.activo) !== 1) return res.status(401).json({ success: false, message: "Sesión no válida" });
     res.status(200).json({ success: true, data: {
       ...user,
-      edicion: Number(user.edicion), aprobado: Number(user.aprobado),
+      edicion: Number(user.edicion), aprobado: Number(user.aprobado), visible: Number(user.visible), en_renovacion: Number(user.en_renovacion),
       puede_editar: Number(user.aprobado) !== 1 || Number(user.edicion) === 1,
       session_expires_at: Number(req.auth.exp) * 1000,
     } });
@@ -1118,7 +1131,7 @@ app.post("/api/mis-registros/:clave/seleccionar", requireAuth, async (req, res, 
   try {
     const [[target]] = await pool.execute(
       `SELECT target.id_usr, target.id AS clave, target.id_perfil, target.email, COALESCE(target.edicion, 0) AS edicion,
-              d.nombre_comercial, d.giro, d.municipio, d.porcentaje_registro, COALESCE(d.aprobado, 0) AS aprobado
+              d.nombre_comercial, d.giro, d.municipio, d.porcentaje_registro, COALESCE(d.visible, 0) AS visible, ${renewalCondition("d")} AS en_renovacion, COALESCE(d.aprobado, 0) AS aprobado
        FROM ret_usr current_account
        JOIN ret_usr target ON LOWER(target.email) = LOWER(current_account.email) AND target.id = ? AND target.activo = 1
        JOIN ret_datos_generales d ON d.clave = target.id
@@ -1145,7 +1158,7 @@ app.post("/api/mis-registros/:clave/seleccionar", requireAuth, async (req, res, 
       giro: target.giro,
       municipio: target.municipio,
       porcentaje_registro: target.porcentaje_registro,
-      edicion: Number(target.edicion), aprobado: Number(target.aprobado),
+      edicion: Number(target.edicion), aprobado: Number(target.aprobado), visible: Number(target.visible), en_renovacion: Number(target.en_renovacion),
       puede_editar: Number(target.aprobado) !== 1 || Number(target.edicion) === 1,
       session_expires_at: Date.now() + maxAge,
     } });
