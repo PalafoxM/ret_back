@@ -1024,9 +1024,39 @@ app.post("/api/admin/usuarios/:id/password", requireAdmin, async (req, res, next
       return res.status(400).json({ success: false, message: "La contraseña debe tener entre 12 y 128 caracteres, mayúscula, minúscula, número y símbolo" });
     }
     const passwordHash = await bcrypt.hash(password, 12);
+    const [[user]] = await pool.execute(
+      `SELECT u.id AS clave, u.email, d.nombre_comercial
+       FROM ret_usr u LEFT JOIN ret_datos_generales d ON d.clave = u.id
+       WHERE u.id_usr = ? LIMIT 1`,
+      [userId],
+    );
+    if (!user) return res.status(404).json({ success: false, message: "No se encontró el usuario" });
     const [result] = await pool.execute("UPDATE ret_usr SET pass = ?, activo = 1 WHERE id_usr = ?", [passwordHash, userId]);
     if (!result.affectedRows) return res.status(404).json({ success: false, message: "No se encontró el usuario" });
-    res.status(200).json({ success: true, message: "Contraseña actualizada y usuario activado correctamente" });
+    const email = String(user.email || "").trim();
+    let correoEnviado = false;
+    if (email) {
+      try {
+        const delivery = await sendPasswordRecovery({
+          to: email,
+          clave: user.clave,
+          temporaryPassword: password,
+          nombreComercial: user.nombre_comercial,
+        });
+        correoEnviado = !delivery.rejected?.length;
+      } catch (mailError) {
+        console.error("Falló el correo del restablecimiento administrativo:", mailError.code || "Error de envío");
+      }
+    }
+    res.status(200).json({
+      success: true,
+      correo_enviado: correoEnviado,
+      message: correoEnviado
+        ? "Contraseña actualizada, usuario activado y correo enviado"
+        : email
+          ? "La contraseña se guardó y la cuenta quedó activa, pero no se pudo completar el envío del correo"
+          : "La contraseña se guardó y la cuenta quedó activa, pero el usuario no tiene un correo registrado",
+    });
   } catch (error) { next(error); }
 });
 
