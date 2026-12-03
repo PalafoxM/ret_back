@@ -1106,6 +1106,39 @@ app.post("/api/auth/recuperar-password", recoveryLimiter, async (req, res) => {
   }
 });
 
+app.put("/api/auth/password", requireAuth, recoveryLimiter, async (req, res, next) => {
+  try {
+    const { currentPassword, password } = req.body || {};
+    if (typeof currentPassword !== "string" || !currentPassword || currentPassword.length > 128) {
+      return res.status(400).json({ success: false, message: "Ingresa tu contraseña actual" });
+    }
+    if (typeof password !== "string" || password.length < 12 || Buffer.byteLength(password) > 72
+      || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+      return res.status(400).json({ success: false, message: "Usa al menos 12 caracteres, con mayúscula, minúscula, número y símbolo. El máximo es de 72 bytes." });
+    }
+    if (password === currentPassword) {
+      return res.status(400).json({ success: false, message: "Elige una contraseña distinta de la actual" });
+    }
+    const account = [req.auth.sub, req.auth.clave];
+    const [[user]] = await pool.execute("SELECT pass FROM ret_usr WHERE id_usr = ? AND id = ? AND activo = 1", account);
+    if (!user) return res.status(401).json({ success: false, message: "Sesión no válida" });
+    const hash = String(user.pass || "");
+    const matches = /^\$2[aby]\$/.test(hash)
+      ? await bcrypt.compare(currentPassword, hash)
+      : /^[a-f0-9]{32}$/i.test(hash) && crypto.timingSafeEqual(
+        Buffer.from(hash.toLowerCase()), Buffer.from(crypto.createHash("md5").update(currentPassword).digest("hex")),
+      );
+    if (!matches) return res.status(400).json({ success: false, message: "La contraseña actual no es correcta" });
+    const newHash = await bcrypt.hash(password, 12);
+    const [result] = await pool.execute(
+      "UPDATE ret_usr SET pass = ? WHERE id_usr = ? AND id = ? AND activo = 1 AND BINARY pass = ?",
+      [newHash, ...account, hash],
+    );
+    if (!result.affectedRows) return res.status(409).json({ success: false, message: "La cuenta cambió. Vuelve a iniciar sesión e inténtalo de nuevo" });
+    return res.json({ success: true, message: "Tu contraseña se actualizó correctamente" });
+  } catch (error) { next(error); }
+});
+
 app.get("/api/auth/me", requireAuth, async (req, res, next) => {
   try {
     const [[user]] = await pool.execute(
