@@ -1112,9 +1112,11 @@ app.put("/api/auth/password", requireAuth, recoveryLimiter, async (req, res, nex
     if (typeof currentPassword !== "string" || !currentPassword || currentPassword.length > 128) {
       return res.status(400).json({ success: false, message: "Ingresa tu contraseña actual" });
     }
-    if (typeof password !== "string" || password.length < 12 || Buffer.byteLength(password) > 72
-      || !/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
-      return res.status(400).json({ success: false, message: "Usa al menos 12 caracteres, con mayúscula, minúscula, número y símbolo. El máximo es de 72 bytes." });
+    if (typeof password !== "string" || !password) {
+      return res.status(400).json({ success: false, message: "Ingresa tu nueva contraseña" });
+    }
+    if (Buffer.byteLength(password) > 72) {
+      return res.status(400).json({ success: false, message: "La contraseña supera el máximo permitido de 72 bytes" });
     }
     if (password === currentPassword) {
       return res.status(400).json({ success: false, message: "Elige una contraseña distinta de la actual" });
