@@ -17,7 +17,7 @@ const { createApprovalSeal, generateCedulaRet } = require("./cedula");
 const { S3_PREFIX, validKey: isS3Key, putObject: putS3Object, getObject: getS3Object, deleteObject: deleteS3Object } = require("./s3");
 const { STATE_REPORTS, APP_REPORTS, queryReport, buildWorkbook } = require("./reports");
 const { assessLogin } = require("./recaptcha");
-const { validityBaseDate, renewalCondition, concludedCondition, currentPendingCondition, statusCase } = require("./status");
+const { validityBaseDate, renewalCondition, concludedCondition, currentPendingCondition, currentRenewalCondition, statusCase } = require("./status");
 
 const decodeLegacyHtmlEntities = (value) => {
   if (typeof value !== "string") return value;
@@ -798,7 +798,7 @@ app.get("/api/admin/dashboard", requireAdmin, async (req, res, next) => {
         SUM(d.visible = 1 AND ${currentPendingCondition("d")}) AS pendientes,
         SUM(d.visible = 1 AND ${concludedCondition("d")}) AS concluidos,
         SUM(d.visible = 1 AND COALESCE(d.aprobado, 0) = 1) AS aprobados,
-        SUM(d.visible = 1 AND ${renewalCondition("d")}) AS renovaciones
+        SUM(d.visible = 1 AND ${currentRenewalCondition("d")}) AS renovaciones
         FROM ret_datos_generales d`),
       pool.query(`SELECT COALESCE(g.giro, 'Sin especificar') AS label, COUNT(*) AS total
         FROM ret_datos_generales d LEFT JOIN ret_giro g ON g.id_giro = d.giro
@@ -833,7 +833,7 @@ app.get("/api/admin/tramites", requireAdmin, async (req, res, next) => {
       Pendiente: currentPendingCondition("d"),
       Concluido: concludedCondition("d"),
       Aprobado: "COALESCE(d.aprobado, 0) = 1",
-      "Renovación": renewalCondition("d"),
+      "Renovación": currentRenewalCondition("d"),
     };
     const filters = ["d.visible = 1"];
     const params = [];
