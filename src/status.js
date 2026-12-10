@@ -38,6 +38,11 @@ const pendingCondition = (alias = "d") => `(
   AND NOT ${concludedCondition(alias)}
 )`;
 
+const currentPendingCondition = (alias = "d") => `(
+  ${pendingCondition(alias)}
+  AND ${alias}.fecha_registro >= '2026-01-01'
+)`;
+
 const statusCase = (alias = "d") => `CASE
   WHEN ${renewalCondition(alias)} THEN 'Renovación'
   WHEN ${approvedRegistryCondition(alias)} THEN 'Aprobado'
@@ -51,6 +56,6 @@ module.exports = {
   approvedCondition,
   approvedRegistryCondition,
   concludedCondition,
-  pendingCondition,
+  currentPendingCondition,
   statusCase,
 };

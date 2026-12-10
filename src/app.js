@@ -17,7 +17,7 @@ const { createApprovalSeal, generateCedulaRet } = require("./cedula");
 const { S3_PREFIX, validKey: isS3Key, putObject: putS3Object, getObject: getS3Object, deleteObject: deleteS3Object } = require("./s3");
 const { STATE_REPORTS, APP_REPORTS, queryReport, buildWorkbook } = require("./reports");
 const { assessLogin } = require("./recaptcha");
-const { validityBaseDate, renewalCondition, concludedCondition, pendingCondition, statusCase } = require("./status");
+const { validityBaseDate, renewalCondition, concludedCondition, currentPendingCondition, statusCase } = require("./status");
 
 const decodeLegacyHtmlEntities = (value) => {
   if (typeof value !== "string") return value;
@@ -795,7 +795,7 @@ app.get("/api/admin/dashboard", requireAdmin, async (req, res, next) => {
       pool.query(`SELECT
         SUM(d.visible = 1) AS total_registros,
         SUM(d.visible = 1 AND DATE(d.fecha_registro) = CURRENT_DATE()) AS hoy,
-        SUM(d.visible = 1 AND ${pendingCondition("d")}) AS pendientes,
+        SUM(d.visible = 1 AND ${currentPendingCondition("d")}) AS pendientes,
         SUM(d.visible = 1 AND ${concludedCondition("d")}) AS concluidos,
         SUM(d.visible = 1 AND COALESCE(d.aprobado, 0) = 1) AS aprobados,
         SUM(d.visible = 1 AND ${renewalCondition("d")}) AS renovaciones
@@ -830,7 +830,7 @@ app.get("/api/admin/tramites", requireAdmin, async (req, res, next) => {
     const search = String(req.query.search || "").trim().slice(0, 100);
     const status = String(req.query.status || "").trim();
     const statusClauses = {
-      Pendiente: pendingCondition("d"),
+      Pendiente: currentPendingCondition("d"),
       Concluido: concludedCondition("d"),
       Aprobado: "COALESCE(d.aprobado, 0) = 1",
       "Renovación": renewalCondition("d"),
