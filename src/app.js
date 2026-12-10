@@ -1359,6 +1359,10 @@ app.put("/api/form/datos-generales", requireAuth, requireEditableUser, async (re
     return res.status(400).json({ success: false, message: "Completa todos los campos obligatorios" });
   }
   const tipoPersona = Number.parseInt(req.body.tipo_persona, 10);
+  const representanteMoral = tipoPersona === 2 ? text("representante_moral", 60) : "";
+  if (tipoPersona === 2 && !representanteMoral) {
+    return res.status(400).json({ success: false, message: "Ingresa el nombre del representante legal" });
+  }
   const requestedSubrubro = Number.parseInt(req.body.idgiro_subrubro, 10);
   const latitud = Number(req.body.latitud);
   const rawLongitud = Number(req.body.longitud);
@@ -1395,7 +1399,7 @@ app.put("/api/form/datos-generales", requireAuth, requireEditableUser, async (re
         telefono2=?, web=?, correo_atncli=?, facebook=?, twitter=?, h=?, m=?, tesoros=?,
         iso=?, punto_limpio=?, anfitrion=?, estandares=?, otro=?, otrocertificacion=?,
         descripcion=?, latitud=?, longitud=?, protesto_juridico=?, aviso_descripcion=? WHERE clave=?`,
-      [text("contacto", 100), tipoPersona, text("razon_social", 255), text("representante_moral", 60), subrubro,
+      [text("contacto", 100), tipoPersona, text("razon_social", 255), representanteMoral, subrubro,
        text("calle", 120), text("numero", 10), text("interior", 5), text("colonia", 50), text("cp", 10),
        text("telefono", 10), text("telefono_comercial", 10), text("telefono2", 10), text("web", 50),
        text("correo_atncli", 120), text("facebook", 250), text("twitter", 250), bool("h"), bool("m"),
