@@ -167,7 +167,7 @@ const getJwtSecret = () => {
   return typeof secret === "string" && secret.length >= 32 ? secret : null;
 };
 
-const requireAuth = (req, res, next) => {
+const requireAuth = async (req, res, next) => {
   const secret = getJwtSecret();
   if (!secret) {
     return res.status(503).json({ success: false, message: "La autenticación no está configurada" });
@@ -176,11 +176,21 @@ const requireAuth = (req, res, next) => {
   if (!token) return res.status(401).json({ success: false, message: "Sesión requerida" });
   try {
     req.auth = jwt.verify(token, secret, { algorithms: ["HS256"], issuer: "ret-api", audience: "ret-web" });
-    next();
   } catch {
     res.clearCookie(SESSION_COOKIE, { path: "/" });
     return res.status(401).json({ success: false, message: "La sesión expiró o no es válida" });
   }
+  try {
+    const [[account]] = await pool.execute(
+      "SELECT id_usr FROM ret_usr WHERE id_usr = ? AND id = ? AND activo = 1 LIMIT 1",
+      [req.auth.sub, req.auth.clave],
+    );
+    if (!account) {
+      res.clearCookie(SESSION_COOKIE, { path: "/" });
+      return res.status(401).json({ success: false, message: "La sesión ya no es válida" });
+    }
+    next();
+  } catch (error) { next(error); }
 };
 
 const requireEditableUser = async (req, res, next) => {
@@ -712,6 +722,23 @@ app.post("/api/admin/tramites/:clave/observaciones", requireAdmin, async (req, r
   }
 });
 
+app.delete("/api/admin/tramites/:clave", requireAdmin, async (req, res, next) => {
+  const clave = String(req.params.clave || "").trim().toUpperCase();
+  if (!/^RET[A-Z0-9-]{4,40}$/.test(clave)) {
+    return res.status(400).json({ success: false, message: "La clave RET no es válida" });
+  }
+  try {
+    const [result] = await pool.execute(
+      `UPDATE ret_datos_generales d LEFT JOIN ret_usr u ON u.id = d.clave
+       SET d.visible = 0, u.activo = 0, u.edicion = 0
+       WHERE d.clave = ? AND d.visible = 1`,
+      [clave],
+    );
+    if (!result.affectedRows) return res.status(404).json({ success: false, message: "No se encontró un registro visible con esa clave" });
+    return res.json({ success: true, message: "El registro se dio de baja" });
+  } catch (error) { next(error); }
+});
+
 app.post("/api/admin/tramites/:clave/vencido", requireAdmin, async (req, res, next) => {
   const clave = String(req.params.clave || "").trim().toUpperCase();
   if (!/^RET[A-Z0-9-]{4,40}$/.test(clave)) return res.status(400).json({ success: false, message: "La clave RET no es válida" });
@@ -914,7 +941,7 @@ app.post("/api/admin/tramites/:clave/activar-renovacion", requireAdmin, async (r
     connection = await pool.getConnection();
     await connection.beginTransaction();
     const [[record]] = await connection.execute(
-      `SELECT d.clave, d.nombre_comercial, d.correo, d.renovar,
+      `SELECT d.clave, d.nombre_comercial, d.correo, d.renovar, d.visible,
         ${renewalCondition("d")} AS es_renovacion,
         (SELECT u.email FROM ret_usr u WHERE u.id = d.clave ORDER BY u.activo DESC, u.id_usr DESC LIMIT 1) AS usuario_correo,
         (SELECT u.id_usr FROM ret_usr u WHERE u.id = d.clave ORDER BY u.activo DESC, u.id_usr DESC LIMIT 1) AS id_usuario
@@ -925,7 +952,7 @@ app.post("/api/admin/tramites/:clave/activar-renovacion", requireAdmin, async (r
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el registro" });
     }
-    if (Number(record.es_renovacion) !== 1) {
+    if (Number(record.visible) !== 1 || Number(record.es_renovacion) !== 1) {
       await connection.rollback();
       return res.status(409).json({ success: false, message: "Solo se pueden activar registros con estatus Renovación" });
     }
@@ -972,7 +999,7 @@ app.get("/api/admin/usuarios", requireAdmin, async (req, res, next) => {
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const pageSize = Math.min(50, Math.max(5, Number.parseInt(req.query.pageSize, 10) || 10));
     const search = String(req.query.search || "").trim().slice(0, 100);
-    const filters = [];
+    const filters = ["NOT (COALESCE(u.activo, 0) = 0 AND COALESCE(d.visible, 1) = 0)"];
     const params = [];
     if (search) {
       filters.push("(u.id LIKE ? OR u.email LIKE ? OR d.nombre_comercial LIKE ?)");
@@ -1031,8 +1058,13 @@ app.post("/api/admin/usuarios/:id/password", requireAdmin, async (req, res, next
       [userId],
     );
     if (!user) return res.status(404).json({ success: false, message: "No se encontró el usuario" });
-    const [result] = await pool.execute("UPDATE ret_usr SET pass = ?, activo = 1 WHERE id_usr = ?", [passwordHash, userId]);
-    if (!result.affectedRows) return res.status(404).json({ success: false, message: "No se encontró el usuario" });
+    const [result] = await pool.execute(
+      `UPDATE ret_usr u LEFT JOIN ret_datos_generales d ON d.clave = u.id
+       SET u.pass = ?, u.activo = 1 WHERE u.id_usr = ?
+       AND NOT (COALESCE(u.activo, 0) = 0 AND COALESCE(d.visible, 1) = 0)`,
+      [passwordHash, userId],
+    );
+    if (!result.affectedRows) return res.status(409).json({ success: false, message: "No se puede restablecer la contraseña de un registro dado de baja" });
     const email = String(user.email || "").trim();
     let correoEnviado = false;
     if (email) {
@@ -1075,7 +1107,7 @@ app.post("/api/auth/recuperar-password", recoveryLimiter, async (req, res) => {
     connection = await pool.getConnection();
     await connection.beginTransaction();
     const [[user]] = await connection.execute(
-      `SELECT u.id_usr, u.id AS clave, u.email, u.activo, d.nombre_comercial
+      `SELECT u.id_usr, u.id AS clave, u.email, u.activo, d.nombre_comercial, d.visible
        FROM ret_usr u LEFT JOIN ret_datos_generales d ON d.clave = u.id
        WHERE u.id = ? AND LOWER(u.email) = ? LIMIT 1 FOR UPDATE`,
       [clave, correo],
@@ -1083,6 +1115,10 @@ app.post("/api/auth/recuperar-password", recoveryLimiter, async (req, res) => {
     if (!user) {
       await connection.rollback();
       return res.status(404).json({ success: false, message: "La Clave RET y el correo electrónico no corresponden a la misma cuenta" });
+    }
+    if (Number(user.activo) === 0 && user.visible != null && Number(user.visible) === 0) {
+      await connection.rollback();
+      return res.status(403).json({ success: false, message: "El registro está dado de baja" });
     }
     const temporaryPassword = generatePassword();
     const passwordHash = await bcrypt.hash(temporaryPassword, 12);

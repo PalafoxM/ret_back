@@ -70,7 +70,7 @@ const queryReport = async (pool, type) => {
     LEFT JOIN ret_giro g ON g.id_giro = d.giro
     LEFT JOIN ret_municipio m ON m.id_municipio = d.municipio
     LEFT JOIN ?? ${config.alias} ON ${config.alias}.clave = d.clave
-    WHERE d.giro = ? ORDER BY d.fecha_registro DESC, d.id_pts DESC`, [config.table, config.giro]);
+    WHERE d.visible = 1 AND d.giro = ? ORDER BY d.fecha_registro DESC, d.id_pts DESC`, [config.table, config.giro]);
   return { ...config, rows };
 };
 
