@@ -1647,13 +1647,25 @@ app.post("/api/form/datos-graficos", requireAuth, requireEditableUser, graphicUp
       updates.push("?? = ?");
       values.push(GRAPHIC_FIELDS[field], key);
     }
-    if (updates.length) {
-      await pool.query(`UPDATE ret_archivo_legal SET porcentaje_registro=60, promocion_gtomx=1, ${updates.join(", ")} WHERE clave=?`, [...values, req.auth.clave]);
-    } else {
-      await pool.execute("UPDATE ret_archivo_legal SET porcentaje_registro=60, promocion_gtomx=1 WHERE clave=?", [req.auth.clave]);
+    const connection = await pool.getConnection();
+    let completed;
+    try {
+      await connection.beginTransaction();
+      const assignments = ["porcentaje_registro=60", "promocion_gtomx=1", ...updates];
+      await connection.query(`UPDATE ret_archivo_legal SET ${assignments.join(", ")} WHERE clave=?`, [...values, req.auth.clave]);
+      [completed] = await connection.execute(
+        "UPDATE ret_datos_generales d JOIN ret_usr u ON u.id = d.clave SET d.porcentaje_registro = 100, u.porcentaje_registro = 100, d.concluido = 1, d.renovar = 0 WHERE d.clave = ? AND u.id_usr = ? AND d.giro = 8",
+        [req.auth.clave, req.auth.sub],
+      );
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
     await Promise.all(Object.keys(req.files || {}).map((field) => deleteS3Object(current[field]).catch(() => {})));
-    res.status(200).json({ success: true, message: "Documentación gráfica guardada correctamente" });
+    res.status(200).json({ success: true, message: completed.affectedRows ? "Registro completado al 100%" : "Documentación gráfica guardada correctamente" });
   } catch (error) {
     await cleanTemporaryFiles();
     await Promise.all(uploadedS3Keys.map((key) => deleteS3Object(key).catch(() => {})));
@@ -1726,9 +1738,10 @@ app.put("/api/form/hospedaje", requireAuth, requireEditableUser, async (req, res
       return res.status(404).json({ success: false, message: "No se encontró el formulario de hospedaje" });
     }
     await connection.execute(
-      "UPDATE ret_datos_generales SET porcentaje_registro = 80, concluido = 1, renovar = 0 WHERE clave = ?",
+      "UPDATE ret_datos_generales SET porcentaje_registro = 100, concluido = 1, renovar = 0 WHERE clave = ?",
       [req.auth.clave],
     );
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de hospedaje guardado correctamente" });
   } catch (error) {
@@ -1792,10 +1805,10 @@ app.put("/api/form/agencia", requireAuth, requireEditableUser, async (req, res, 
       return res.status(404).json({ success: false, message: "No se encontró el formulario de agencia de viajes" });
     }
     await connection.execute(
-      "UPDATE ret_datos_generales SET concluido = 1, renovar = 0, autoclasificacion = ?, porcentaje_registro = 80 WHERE clave = ?",
+      "UPDATE ret_datos_generales SET concluido = 1, renovar = 0, autoclasificacion = ?, porcentaje_registro = 100 WHERE clave = ?",
       [modalidad, req.auth.clave],
     );
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de agencia de viajes guardado correctamente" });
   } catch (error) {
@@ -1866,10 +1879,10 @@ app.put("/api/form/guia", requireAuth, requireEditableUser, async (req, res, nex
       return res.status(404).json({ success: false, message: "No se encontró el formulario de guía de turistas" });
     }
     await connection.execute(
-      "UPDATE ret_datos_generales SET concluido = 1, renovar = 0, autoclasificacion = ?, porcentaje_registro = 80 WHERE clave = ?",
+      "UPDATE ret_datos_generales SET concluido = 1, renovar = 0, autoclasificacion = ?, porcentaje_registro = 100 WHERE clave = ?",
       [guia, req.auth.clave],
     );
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de guía de turistas guardado correctamente" });
   } catch (error) {
@@ -1929,10 +1942,10 @@ app.put("/api/form/promotores", requireAuth, requireEditableUser, async (req, re
       return res.status(404).json({ success: false, message: "No se encontró el formulario de operador de eventos" });
     }
     await connection.execute(
-      "UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?",
+      "UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?",
       [req.auth.clave],
     );
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de operador de eventos guardado correctamente" });
   } catch (error) {
@@ -2008,10 +2021,10 @@ app.put("/api/form/restaurantes", requireAuth, requireEditableUser, async (req, 
       return res.status(404).json({ success: false, message: "No se encontró el formulario de alimentos y bebidas" });
     }
     await connection.execute(
-      "UPDATE ret_datos_generales SET concluido = 1, renovar = 0, autoclasificacion = ?, porcentaje_registro = 80 WHERE clave = ?",
+      "UPDATE ret_datos_generales SET concluido = 1, renovar = 0, autoclasificacion = ?, porcentaje_registro = 100 WHERE clave = ?",
       [tipoEstablecimiento, req.auth.clave],
     );
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de alimentos y bebidas guardado correctamente" });
   } catch (error) {
@@ -2085,8 +2098,8 @@ app.put("/api/form/golf", requireAuth, requireEditableUser, async (req, res, nex
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el formulario de campo de golf" });
     }
-    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?", [req.auth.clave]);
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de campo de golf guardado correctamente" });
   } catch (error) {
@@ -2141,8 +2154,8 @@ app.put("/api/form/arte", requireAuth, requireEditableUser, async (req, res, nex
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el formulario de arte popular" });
     }
-    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?", [req.auth.clave]);
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de arte popular guardado correctamente" });
   } catch (error) {
@@ -2213,8 +2226,8 @@ app.put("/api/form/arrendadora", requireAuth, requireEditableUser, async (req, r
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el formulario de arrendamiento de autos" });
     }
-    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?", [req.auth.clave]);
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de arrendamiento de autos guardado correctamente" });
   } catch (error) {
@@ -2272,8 +2285,8 @@ app.put("/api/form/parques", requireAuth, requireEditableUser, async (req, res, 
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el formulario de espacios turísticos" });
     }
-    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?", [req.auth.clave]);
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de espacios turísticos guardado correctamente" });
   } catch (error) {
@@ -2326,8 +2339,8 @@ app.put("/api/form/auxturistico", requireAuth, requireEditableUser, async (req, 
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el formulario de operador turístico" });
     }
-    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?", [req.auth.clave]);
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de operador turístico guardado correctamente" });
   } catch (error) {
@@ -2407,8 +2420,8 @@ app.put("/api/form/balnearios", requireAuth, requireEditableUser, async (req, re
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el formulario de balnearios y parques acuáticos" });
     }
-    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?", [req.auth.clave]);
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de balnearios y parques acuáticos guardado correctamente" });
   } catch (error) {
@@ -2476,8 +2489,8 @@ app.put("/api/form/capacitacion", requireAuth, requireEditableUser, async (req, 
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el formulario de capacitación turística" });
     }
-    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?", [req.auth.clave]);
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de capacitación turística guardado correctamente" });
   } catch (error) {
@@ -2546,8 +2559,8 @@ app.put("/api/form/deporte", requireAuth, requireEditableUser, async (req, res, 
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el formulario de deporte y recreación" });
     }
-    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?", [req.auth.clave]);
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de deporte y recreación guardado correctamente" });
   } catch (error) {
@@ -2603,8 +2616,8 @@ app.put("/api/form/spa", requireAuth, requireEditableUser, async (req, res, next
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el formulario de SPA" });
     }
-    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?", [req.auth.clave]);
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de SPA guardado correctamente" });
   } catch (error) {
@@ -2661,8 +2674,8 @@ app.put("/api/form/recinto", requireAuth, requireEditableUser, async (req, res, 
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el formulario de recintos y salones para eventos" });
     }
-    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?", [req.auth.clave]);
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de recintos y salones para eventos guardado correctamente" });
   } catch (error) {
@@ -2736,8 +2749,8 @@ app.put("/api/form/hospedaje-digital", requireAuth, requireEditableUser, async (
       await connection.rollback();
       return res.status(404).json({ success: false, message: "No se encontró el formulario de hospedaje digital" });
     }
-    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 80 WHERE clave = ?", [req.auth.clave]);
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 80 WHERE id_usr = ?", [req.auth.sub]);
+    await connection.execute("UPDATE ret_datos_generales SET concluido = 1, renovar = 0, porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
+    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
     await connection.commit();
     res.status(200).json({ success: true, message: "Formulario de hospedaje digital guardado correctamente" });
   } catch (error) {
@@ -2999,50 +3012,6 @@ app.post("/api/registro", registrationLimiter, attachOptionalAuth, async (req, r
   }
 });
 
-app.post("/api/form/encuesta", requireAuth, requireEditableUser, async (req, res, next) => {
-  const fueUtilidad = Number.parseInt(req.body.fue_utilidad, 10);
-  const facilNavegacion = Number.parseInt(req.body.facil_navegacion, 10);
-  const gustaria = String(req.body.gustaria || "").trim();
-  if (![fueUtilidad, facilNavegacion].every((value) => Number.isInteger(value) && value >= 1 && value <= 5)) {
-    return res.status(400).json({ success: false, message: "Selecciona una calificación de 1 a 5 estrellas en ambas preguntas" });
-  }
-  if (gustaria.length > 2000) {
-    return res.status(400).json({ success: false, message: "La respuesta abierta no debe superar 2000 caracteres" });
-  }
-
-  let connection;
-  try {
-    connection = await pool.getConnection();
-    await connection.beginTransaction();
-    const [[user]] = await connection.execute(
-      `SELECT u.id_usr, d.giro FROM ret_usr u JOIN ret_datos_generales d ON d.clave = u.id
-       WHERE u.id_usr = ? AND u.id = ? AND u.activo = 1 LIMIT 1 FOR UPDATE`,
-      [req.auth.sub, req.auth.clave],
-    );
-    if (!user) {
-      await connection.rollback();
-      return res.status(401).json({ success: false, message: "La sesión ya no es válida" });
-    }
-    const { dateTime } = getMexicoDateParts();
-    await connection.execute(
-      "INSERT INTO ret_encuesta (fue_utilidad, facil_navegacion, gustaria, visible, fec_reg, usu_reg) VALUES (?, ?, ?, 1, ?, NULL)",
-      [fueUtilidad, facilNavegacion, gustaria || null, dateTime],
-    );
-    if (Number(user.giro) === 8) {
-      await connection.execute("UPDATE ret_datos_generales SET porcentaje_registro = 100, concluido = 1, renovar = 0 WHERE clave = ?", [req.auth.clave]);
-    } else {
-      await connection.execute("UPDATE ret_datos_generales SET porcentaje_registro = 100 WHERE clave = ?", [req.auth.clave]);
-    }
-    await connection.execute("UPDATE ret_usr SET porcentaje_registro = 100 WHERE id_usr = ?", [req.auth.sub]);
-    await connection.commit();
-    res.status(201).json({ success: true, message: "Gracias por compartir tu experiencia. Registro completado al 100%" });
-  } catch (error) {
-    if (connection) await connection.rollback();
-    next(error);
-  } finally {
-    if (connection) connection.release();
-  }
-});
 
 app.get("/api/establecimientos", publicMapLimiter, async (req, res, next) => {
   try {
