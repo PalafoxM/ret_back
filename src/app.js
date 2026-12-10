@@ -1414,12 +1414,16 @@ app.put("/api/form/datos-generales", requireAuth, requireEditableUser, async (re
     return res.status(400).json({ success: false, message: "Selecciona una ubicación válida en el mapa" });
   }
   try {
-    const [availableSubrubros] = await pool.execute(
-      `SELECT s.idgiro_subrubro FROM ret_giro_subrubro s
-       JOIN ret_datos_generales d ON d.giro = s.id_giro
+    const [giroRows] = await pool.execute(
+      `SELECT d.giro, s.idgiro_subrubro FROM ret_datos_generales d
+       LEFT JOIN ret_giro_subrubro s ON s.id_giro = d.giro
        WHERE d.clave = ?`,
       [req.auth.clave],
     );
+    if (Number(giroRows[0]?.giro) === 17 && ["web", "facebook", "twitter"].some((name) => !text(name, 250))) {
+      return res.status(400).json({ success: false, message: "Para hospedaje a través de plataformas digitales, captura el sitio web, Facebook y Twitter / X" });
+    }
+    const availableSubrubros = giroRows.filter((row) => row.idgiro_subrubro != null);
     const hasSubrubros = availableSubrubros.length > 0;
     const validSubrubro = hasSubrubros && Number.isInteger(requestedSubrubro) &&
       availableSubrubros.some((item) => Number(item.idgiro_subrubro) === requestedSubrubro);
